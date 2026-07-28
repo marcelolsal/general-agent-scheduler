@@ -11,7 +11,7 @@ dependencies = []
 gas = "general_agent_scheduler.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/marcelo/general-agent-scheduler"
+Homepage = "https://github.com/marcelolsal/general-agent-scheduler"
 
 [build-system]
 requires = ["hatchling"]
