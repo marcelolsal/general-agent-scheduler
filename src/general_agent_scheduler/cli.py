@@ -32,7 +32,7 @@ Commands:
   gas resume <id|name>           return a task to the rotation
   gas run <id|name>              run a task now, in the foreground
   gas runs [id|name]             run history (JSON on disk)
-  gas logs <id|name|run> [-f]    full log of a run
+  gas logs <id|name|run> [-f]    full log of a run (-f waits if it never ran)
   gas open <run>                 reopen the agent session that run left
   gas summary <run>              summarize a run with claude
   gas start                      start the daemon
@@ -80,8 +80,12 @@ def _resolve_task(ref: str) -> dict:
     return task
 
 
-def _resolve_run(ref: str) -> dict:
-    """Accepts a run_id, or a task id/name (takes its latest run)."""
+def _resolve_run(ref: str, wait: bool = False) -> dict:
+    """Accepts a run_id, or a task id/name (takes its latest run).
+
+    With wait=True, a task that has never run blocks until its first run starts
+    instead of erroring out.
+    """
     record = store.find_run(ref)
     if record:
         return record
@@ -90,10 +94,34 @@ def _resolve_run(ref: str) -> dict:
         runs = store.load_runs(task["id"], limit=1)
         if runs:
             return runs[0]
+        if wait:
+            return _await_first_run(task)
         printer.error(f"task {task['name']!r} has never run yet")
+        print(dimmed(f"  wait for it instead: gas logs {ref} -f"))
         raise SystemExit(1)
     printer.error(f"no such run: {ref!r} (try: gas runs)")
     raise SystemExit(1)
+
+
+def _await_first_run(task: dict, poll: float = 0.5) -> dict:
+    """Block until the task's first run shows up, then hand it over to the tailer."""
+    due = schedule.next_run(task)
+    if due is None:
+        reason = "paused" if task.get("paused") else "out of scheduled runs"
+        printer.error(f"task {task['name']!r} has never run and is {reason}")
+        raise SystemExit(1)
+    if daemon.running_pid() is None:
+        printer.warning("The daemon is not running, so nothing will fire: gas start")
+    print(
+        muted(f"waiting for {task['name']} · next {schedule.format_when(due)}")
+        + dimmed("  (ctrl-c to stop)"),
+        flush=True,  # the wait indicator is useless if it sits in a pipe buffer
+    )
+    while True:
+        runs = store.load_runs(task["id"], limit=1)
+        if runs:
+            return runs[0]
+        time.sleep(poll)
 
 
 def _status_mark(status: str, exit_code: int | None) -> str:
@@ -276,7 +304,7 @@ def cmd_logs(argv: list[str]) -> int:
     parser.add_argument("-n", "--lines", type=int, default=0, help="only the last N lines")
     args = parser.parse_args(argv)
 
-    record = _resolve_run(args.ref)
+    record = _resolve_run(args.ref, wait=args.follow)
     path = Path(record["log"])
     if not path.exists():
         printer.error(f"log missing for {record['run_id']} ({path})")

@@ -34,7 +34,7 @@ Update with `gas upgrade`.
 | `gas pause` / `resume` | hold a task out of / return it to the rotation |
 | `gas rm <id\|name>` | delete a task |
 | `gas runs [id\|name]` | run history |
-| `gas logs <run> [-f]` | full log of a run (`-f` follows it live) |
+| `gas logs <run> [-f]` | full log of a run (`-f` follows it live, and waits if it never ran) |
 | `gas open <run>` | reopen the agent session that run left behind |
 | `gas summary <run>` | summarize the run with claude |
 | `gas start` / `stop` / `status` | daemon control |
@@ -42,6 +42,10 @@ Update with `gas upgrade`.
 
 Tasks are referenced by number or name. Runs by their `run_id` — or by task id/name,
 which picks that task's latest run.
+
+`gas logs <task> -f` on a task that has never run waits for its first run instead of
+failing, then streams it as it happens. It refuses to wait on a task that can never fire
+(paused, or out of scheduled runs) and warns you if the daemon is down.
 
 ## When it runs
 

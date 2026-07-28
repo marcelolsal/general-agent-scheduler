@@ -98,6 +98,38 @@ def test_formatting():
     assert schedule.describe(task(kind="daily", daily=["09:00"])).startswith("daily")
 
 
+def test_logs_follow_waits_for_first_run(tmp_home):
+    """`gas logs <task> -f` on a task that never ran waits instead of failing."""
+    import os
+    import threading
+    import time
+
+    os.environ["GAS_HOME"] = str(tmp_home)
+    from general_agent_scheduler import cli, store
+
+    pending = task(id=99, name="pending", kind="every", every=60, created=store.now_iso())
+    started = {"at": None}
+
+    def first_run_later():
+        time.sleep(0.4)
+        started["at"] = time.time()
+        store.append_run({"run_id": "r99", "task_id": 99, "status": "running", "started": store.now_iso()})
+
+    threading.Thread(target=first_run_later).start()
+    record = cli._await_first_run(pending, poll=0.1)
+    assert record["run_id"] == "r99"
+    assert started["at"] is not None, "returned before the run existed"
+
+    # a task that can never run again must not hang forever
+    for dead in (task(id=98, kind="every", every=60, paused=True), task(id=97, kind="every", every=60, times=1, runs_done=1)):
+        try:
+            cli._await_first_run(dead, poll=0.1)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("waited on a task that will never run")
+
+
 def test_run_end_to_end(tmp_home):
     """A real run: log on disk, JSON record, exit code."""
     import os
